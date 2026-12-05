@@ -74,6 +74,43 @@ namespace RaftQoL.Features.Storage
             }
         }
 
+        // Sub-ingredient quick-craft button on recipe cost icons (e.g. crafting Rope directly inside Small Storage).
+        [HarmonyPatch(typeof(BuildingUI_Costbox_Sub_Crafting), nameof(BuildingUI_Costbox_Sub_Crafting.Update))]
+        private static class EnableQuickCraft
+        {
+            private static void Postfix(BuildingUI_Costbox_Sub_Crafting __instance)
+            {
+                if (!Applies || __instance.quickCraftButton == null || !__instance.quickCraftButton.gameObject.activeInHierarchy || __instance.quickCraftButton.interactable) return;
+                var item = __instance.item;
+                var inventory = __instance.costBox != null ? __instance.costBox.PlayerInventory : null;
+                if (item == null || inventory == null || inventory != Game.LocalPlayer.Inventory) return;
+                var costs = item.settings_recipe.NewCost;
+                if (costs != null && costs.Length > 0 && NearbyChests.Covers(inventory, costs, radius.Value))
+                    __instance.quickCraftButton.interactable = true;
+            }
+        }
+
+        [HarmonyPatch(typeof(BuildingUI_Costbox_Sub_Crafting), nameof(BuildingUI_Costbox_Sub_Crafting.OnQuickCraft))]
+        private static class DrainQuickCraft
+        {
+            private static bool Prefix(BuildingUI_Costbox_Sub_Crafting __instance)
+            {
+                if (!Applies || __instance.item == null || __instance.costBox == null) return true;
+                var inventory = __instance.costBox.PlayerInventory;
+                if (inventory == null || inventory != Game.LocalPlayer.Inventory) return true;
+                var costs = __instance.item.settings_recipe.NewCost;
+                if (costs == null || costs.Length == 0) return true;
+                if (!NearbyChests.Covers(inventory, costs, radius.Value)) return false;
+
+                var remaining = NearbyChests.Copy(costs);
+                inventory.RemoveCostMultiple(remaining, manipulateCostAmount: true);
+                inventory.secondInventory?.RemoveCostMultiple(remaining, manipulateCostAmount: true);
+                NearbyChests.Drain(remaining, radius.Value);
+                inventory.AddItem(__instance.item.UniqueName, __instance.item.settings_recipe.AmountToCraft);
+                return false;
+            }
+        }
+
         public override void Update() => NearbyChests.Track();
 
         // The crafting UI and the chests belong to the world scene and are rebuilt on every load.

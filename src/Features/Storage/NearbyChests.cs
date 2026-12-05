@@ -110,7 +110,7 @@ namespace RaftQoL.Features.Storage
             return cache;
         }
 
-        // True when the inventory and the chests together cover every cost.
+        // True when the inventory (including any open chest) and the nearby chests together cover every cost.
         public static bool Covers(Inventory inventory, CostMultiple[] costs, float radius)
         {
             var chests = Around(radius);
@@ -118,7 +118,11 @@ namespace RaftQoL.Features.Storage
             {
                 int have = 0;
                 foreach (var item in cost.items)
-                    if (item != null) have += inventory.GetItemCount(item.UniqueName) + Count(chests, item);
+                {
+                    if (item == null) continue;
+                    have += inventory.GetItemCount(item.UniqueName) + Count(chests, item);
+                    if (inventory.secondInventory != null) have += inventory.secondInventory.GetItemCount(item.UniqueName);
+                }
                 if (have < cost.amount) return false;
             }
             return true;
