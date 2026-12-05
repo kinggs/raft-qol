@@ -1,3 +1,4 @@
+using System;
 using BepInEx.Configuration;
 using HarmonyLib;
 using RaftQoL.Core;
@@ -21,6 +22,9 @@ namespace RaftQoL.Features.Crafting
 
         private static ConfigEntry<int> percent;
         private static ConfigEntry<bool> armor;
+        // BlockCreator.UpgradeBlock copies Reinforced onto the new block before destroying the old one; skip the armor
+        // refund while an upgrade is running so armor is not duplicated.
+        private static int upgrading;
 
         protected override void BindSettings()
         {
@@ -28,11 +32,21 @@ namespace RaftQoL.Features.Crafting
             armor = Bind("Refund foundation armor", true, "Also give back the armor of a reinforced foundation.");
         }
 
+        protected override void OnDisable() => upgrading = 0;
+
+        [HarmonyPatch(typeof(BlockCreator), nameof(BlockCreator.UpgradeBlock))]
+        private static class UpgradeContext
+        {
+            private static void Prefix() => upgrading++;
+            private static Exception Finalizer(Exception __exception) { upgrading--; return __exception; }
+        }
+
         [HarmonyPatch(typeof(RemovePlaceables), nameof(RemovePlaceables.ReturnItemsFromBlock))]
         private static class Refund
         {
             private static bool Prefix(Block block, Network_Player player, bool giveItems, ref bool __result)
             {
+                if (player == null || !player.IsLocalPlayer) return true;
                 // Placeables (itemToReturnOnDestroy set) keep their own handling; creative mode refunds nothing.
                 if (block.itemToReturnOnDestroy != null || GameModeValueManager.GetCurrentGameModeValue().playerSpecificVariables.unlimitedResources)
                     return true;
@@ -40,7 +54,7 @@ namespace RaftQoL.Features.Crafting
                 if (!giveItems) return false;
 
                 Give(player, block.buildableItem.settings_recipe.NewCost);
-                if (armor.Value && block.Reinforced)
+                if (armor.Value && block.Reinforced && upgrading == 0)
                     Give(player, ItemManager.GetItemByIndex(FoundationArmorIndex)?.settings_recipe.NewCost);
                 return false;
             }

@@ -18,16 +18,32 @@ namespace RaftQoL.Features.Storage
         private const float SettleSeconds = 3f;
         private static readonly HashSet<Storage_Small> wasOpen = new HashSet<Storage_Small>();
         private static readonly Dictionary<Storage_Small, float> closedAt = new Dictionary<Storage_Small, float>();
+        private static readonly List<Storage_Small> expired = new List<Storage_Small>();
+        private static int trackedFrame = -1;
 
-        // Call every frame while a feature that uses chests is enabled.
+        // Coalesces repeated pushes within one operation (such as BulkCraft) into one close snapshot per chest.
+        private static int batchDepth;
+        private static readonly HashSet<Storage_Small> pendingPushes = new HashSet<Storage_Small>();
+
+        // Call every frame while a feature that uses chests is enabled; runs once per frame across all callers.
         public static void Track()
         {
+            if (!Game.InWorld || trackedFrame == Time.frameCount) return;
+            trackedFrame = Time.frameCount;
+            float now = Time.unscaledTime;
             foreach (var chest in StorageManager.allStorages)
             {
                 if (chest == null) continue;
                 // Only a remote opener (or an unknown one: late-join Open(null)) can send duplicate Closes.
                 if (chest.IsOpen && (chest.currentPlayer == null || !chest.currentPlayer.IsLocalPlayer)) wasOpen.Add(chest);
-                else if (!chest.IsOpen && wasOpen.Remove(chest)) closedAt[chest] = Time.unscaledTime;
+                else if (!chest.IsOpen && wasOpen.Remove(chest)) closedAt[chest] = now;
+            }
+            if (closedAt.Count > 0)
+            {
+                expired.Clear();
+                foreach (var pair in closedAt)
+                    if (pair.Key == null || now - pair.Value >= SettleSeconds) expired.Add(pair.Key);
+                foreach (var chest in expired) closedAt.Remove(chest);
             }
         }
 
@@ -35,7 +51,36 @@ namespace RaftQoL.Features.Storage
         {
             wasOpen.Clear();
             closedAt.Clear();
+            expired.Clear();
+            pendingPushes.Clear();
+            batchDepth = 0;
             cachedFrame = -1;
+            trackedFrame = -1;
+        }
+
+        public static void BeginBatch() => batchDepth++;
+
+        public static void EndBatch()
+        {
+            if (batchDepth <= 0) return;
+            batchDepth--;
+            if (batchDepth > 0 || pendingPushes.Count == 0) return;
+            foreach (var chest in pendingPushes)
+                if (chest != null) Push(chest);
+            pendingPushes.Clear();
+        }
+
+        // Defers the network snapshot until EndBatch when batching (e.g. BulkCraft), otherwise pushes immediately.
+        public static void MarkDirty(Storage_Small chest)
+        {
+            if (chest == null) return;
+            if (batchDepth > 0)
+            {
+                chest.UpdateStorageFillRenderers();
+                pendingPushes.Add(chest);
+                return;
+            }
+            Push(chest);
         }
 
         private static bool Settling(Storage_Small chest) =>
@@ -90,7 +135,7 @@ namespace RaftQoL.Features.Storage
                 var owed = System.Array.FindAll(remaining, c => c.amount > 0 && System.Array.Exists(c.items, i => i != null && inventory.GetItemCount(i.UniqueName) > 0));
                 if (owed.Length == 0) continue;
                 inventory.RemoveCostMultiple(owed, manipulateCostAmount: true);
-                Push(chest);
+                MarkDirty(chest);
             }
             InvalidateCache();
         }
@@ -109,6 +154,8 @@ namespace RaftQoL.Features.Storage
         // vanilla close snapshot. Clients apply it (SetSlotsFromRGD) and their CloseStorage returns false (not open).
         public static void Push(Storage_Small chest)
         {
+            if (chest == null) return;
+            chest.UpdateStorageFillRenderers();
             var player = Game.LocalPlayer;
             if (player == null || !Raft_Network.IsHost) return;
             var message = new Message_Storage_Close(Messages.StorageManager_Close, player.StorageManager, chest);

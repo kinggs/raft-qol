@@ -37,6 +37,7 @@ namespace RaftQoL.Features.Crafting
         {
             int made = 0;
             crafting = true;
+            Storage.NearbyChests.BeginBatch();
             try
             {
                 var box = menu.selectedRecipeBox;
@@ -52,6 +53,7 @@ namespace RaftQoL.Features.Crafting
             finally
             {
                 crafting = false;
+                Storage.NearbyChests.EndBatch();
             }
             return made;
         }
