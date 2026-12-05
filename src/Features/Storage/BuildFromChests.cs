@@ -1,18 +1,20 @@
 using System;
+using System.IO;
 using BepInEx.Configuration;
 using HarmonyLib;
 using RaftQoL.Core;
+using UnityEngine;
 
 namespace RaftQoL.Features.Storage
 {
     // INV-1 (building): building, upgrading, repairing and reinforcing use items from closed chests near the player,
-    // after the inventory. Host only for now, like CraftFromChests.
+    // after the inventory. Works as a guest when the host also has Raft QoL.
     public sealed class BuildFromChests : Feature
     {
         public override string Id => "BuildFromChests";
         public override string Module => "Storage";
         public override string Name => "Build from nearby chests";
-        public override string Description => "Building, upgrading, repairing and reinforcing use items from closed chests within range, after your inventory. Works when you host (or play alone).";
+        public override string Description => "Building, upgrading, repairing and reinforcing use items from closed chests within range, after your inventory. Works as a guest when the host also has Raft QoL.";
         public override Authority Authority => Authority.Host;
         public override bool InVanillaPlus => true;
 
@@ -29,8 +31,10 @@ namespace RaftQoL.Features.Storage
         }
 
         private static bool Applies =>
-            Raft_Network.IsHost && Game.LocalPlayer != null &&
+            ModNet.CanUseHostChests && Game.LocalPlayer != null &&
             !GameModeValueManager.GetCurrentGameModeValue().playerSpecificVariables.unlimitedResources;
+
+        protected override void OnEnable() => ModNet.Register(ModOp.BuildDrainReq, OnBuildDrainRequest);
 
         public override void Update() => NearbyChests.Track();
 
@@ -38,8 +42,19 @@ namespace RaftQoL.Features.Storage
 
         protected override void OnDisable()
         {
+            ModNet.Unregister(ModOp.BuildDrainReq);
             building = 0;
             cheat = false;
+        }
+
+        private static void OnBuildDrainRequest(Network_UserId sender, BinaryReader r)
+        {
+            if (!Raft_Network.IsHost || !Game.InWorld) return;
+            float reqRadius = Mathf.Clamp(r.ReadSingle(), 5f, 100f);
+            var costs = NearbyChests.ReadCosts(r);
+            var remote = NearbyChests.FindPlayer(sender);
+            if (remote == null) return;
+            NearbyChests.DrainAt(remote.transform.position, reqRadius, costs);
         }
 
         // Every build check (place, upgrade, repair, reinforce) goes through this overload.
@@ -115,7 +130,24 @@ namespace RaftQoL.Features.Storage
                 if (building == 0 || cheat || manipulateCostAmount || !Applies || __instance != Game.LocalPlayer.Inventory) return true;
                 var remaining = NearbyChests.Copy(costMultiple);
                 __instance.RemoveCostMultiple(remaining, manipulateCostAmount: true); // manipulateCostAmount: not re-entered
-                NearbyChests.Drain(remaining, radius.Value);
+                if (Array.TrueForAll(remaining, c => c.amount <= 0)) return false;
+
+                if (Raft_Network.IsHost)
+                {
+                    NearbyChests.Drain(remaining, radius.Value);
+                }
+                else if (ModNet.HostSupported)
+                {
+                    var toHost = NearbyChests.Copy(remaining);
+                    // Optimistically deduct locally so rapid consecutive builds see updated counts immediately; the
+                    // host's authoritative vanilla close snapshot reconciles every peer right after.
+                    NearbyChests.DrainLocalOnly(remaining, radius.Value);
+                    ModNet.SendToHost(ModOp.BuildDrainReq, w =>
+                    {
+                        w.Write(radius.Value);
+                        NearbyChests.WriteCosts(w, toHost);
+                    });
+                }
                 return false;
             }
         }

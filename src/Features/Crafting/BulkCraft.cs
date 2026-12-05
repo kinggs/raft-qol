@@ -16,9 +16,19 @@ namespace RaftQoL.Features.Crafting
         public override string Description => "Shift-click Craft to make several at once; Ctrl-click to make as many as you can.";
         public override bool InVanillaPlus => true;
 
+        private static BulkCraft instance;
         private static ConfigEntry<int> shiftCount;
         private static ConfigEntry<int> maxCount;
         private static bool crafting;
+
+        internal static bool IsActive => instance != null && instance.Active;
+
+        protected override void OnEnable() => instance = this;
+
+        protected override void OnDisable()
+        {
+            if (instance == this) instance = null;
+        }
 
         protected override void BindSettings()
         {
@@ -63,7 +73,7 @@ namespace RaftQoL.Features.Crafting
         {
             private static void Postfix(CraftingMenu __instance)
             {
-                if (crafting) return;
+                if (crafting || Storage.CraftFromChests.HandledGuestCraft) return;
                 int extra = Extra();
                 if (extra > 0) Repeat(__instance, extra);
             }

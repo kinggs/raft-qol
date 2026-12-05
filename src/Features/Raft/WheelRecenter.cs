@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using BepInEx.Configuration;
 using HarmonyLib;
 using RaftQoL.Core;
@@ -16,7 +17,7 @@ namespace RaftQoL.Features.Raft
         public override string Id => "WheelRecenter";
         public override string Module => "Raft";
         public override string Name => "Steering wheel recenter";
-        public override string Description => "A released steering wheel returns to straight. The lock key keeps it where it is. Works when you host (or play alone).";
+        public override string Description => "A released steering wheel returns to straight. The lock key keeps it where it is. Works when you host (or play alone); guests can toggle the lock if the host has Raft QoL.";
         public override Authority Authority => Authority.Host;
         public override bool InVanillaPlus => true;
 
@@ -36,11 +37,38 @@ namespace RaftQoL.Features.Raft
             lockKey = Bind("Lock key", new KeyboardShortcut(KeyCode.U), "Locks or unlocks the wheel at its current angle.");
         }
 
+        protected override void OnEnable()
+        {
+            ModNet.Register(ModOp.WheelLockToggle, OnWheelLockToggle);
+            ModNet.Register(ModOp.WheelLockState, OnWheelLockState);
+        }
+
+        protected override void OnDisable()
+        {
+            ModNet.Unregister(ModOp.WheelLockToggle);
+            ModNet.Unregister(ModOp.WheelLockState);
+        }
+
         public override void OnWorldUnloaded()
         {
             lastTurned.Clear();
             wheels = new SteeringWheel[0];
             locked = false;
+        }
+
+        private void OnWheelLockToggle(Network_UserId sender, BinaryReader r)
+        {
+            if (!Raft_Network.IsHost || !Game.InWorld) return;
+            locked = !locked;
+            Toast.Show(locked ? "Steering wheel locked" : "Steering wheel recenters");
+            ModNet.SendTo(sender, ModOp.WheelLockState, w => w.Write(locked));
+        }
+
+        private void OnWheelLockState(Network_UserId sender, BinaryReader r)
+        {
+            if (Raft_Network.IsHost || !Game.InWorld) return;
+            bool state = r.ReadBoolean();
+            Toast.Show(state ? "Steering wheel locked" : "Steering wheel recenters");
         }
 
         public override void Update()
@@ -49,7 +77,10 @@ namespace RaftQoL.Features.Raft
             {
                 if (!Raft_Network.IsHost)
                 {
-                    Toast.Show("Steering wheel recenter works only when you host the world");
+                    if (ModNet.HostSupported)
+                        ModNet.SendToHost(ModOp.WheelLockToggle, null);
+                    else
+                        Toast.Show("Steering wheel recenter requires the host to have Raft QoL");
                     return;
                 }
                 locked = !locked;
