@@ -47,6 +47,11 @@ namespace RaftQoL.Features.Raft
         {
             if (Game.Pressed(lockKey))
             {
+                if (!Raft_Network.IsHost)
+                {
+                    Toast.Show("Steering wheel recenter works only when you host the world");
+                    return;
+                }
                 locked = !locked;
                 Toast.Show(locked ? "Steering wheel locked" : "Steering wheel recenters");
             }

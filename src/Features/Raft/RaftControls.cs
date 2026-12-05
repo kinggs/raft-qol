@@ -18,10 +18,13 @@ namespace RaftQoL.Features.Raft
         public override string Description => "Keys to switch all engines, reverse them, raise or drop all anchors and open or close all sails.";
         public override bool InVanillaPlus => true;
 
+        private const float ClientCooldown = 0.4f;
+
         private ConfigEntry<KeyboardShortcut> enginesKey;
         private ConfigEntry<KeyboardShortcut> reverseKey;
         private ConfigEntry<KeyboardShortcut> anchorsKey;
         private ConfigEntry<KeyboardShortcut> sailsKey;
+        private float nextClientAction;
 
         protected override void BindSettings()
         {
@@ -31,13 +34,30 @@ namespace RaftQoL.Features.Raft
             sailsKey = Bind("Sails key", new KeyboardShortcut(KeyCode.L), "Opens all sails, or closes them when they are all open.");
         }
 
+        public override void OnWorldUnloaded() => nextClientAction = 0f;
+
+        // As a client, toggles only update local state when the host's echo returns; ignore rapid double presses.
+        private bool ReadyForClientAction()
+        {
+            if (Raft_Network.IsHost) return true;
+            if (Time.unscaledTime < nextClientAction) return false;
+            nextClientAction = Time.unscaledTime + ClientCooldown;
+            return true;
+        }
+
         public override void Update()
         {
             // Check the Shift combination first: the plain key also counts as pressed while Shift is held.
-            if (Game.Pressed(reverseKey)) ReverseEngines();
-            else if (Game.Pressed(enginesKey)) ToggleEngines();
-            if (Game.Pressed(anchorsKey)) ToggleAnchors();
-            if (Game.Pressed(sailsKey)) ToggleSails();
+            if (Game.Pressed(reverseKey))
+            {
+                if (ReadyForClientAction()) ReverseEngines();
+            }
+            else if (Game.Pressed(enginesKey))
+            {
+                if (ReadyForClientAction()) ToggleEngines();
+            }
+            if (Game.Pressed(anchorsKey) && ReadyForClientAction()) ToggleAnchors();
+            if (Game.Pressed(sailsKey) && ReadyForClientAction()) ToggleSails();
         }
 
         internal static void ToggleEngines()

@@ -52,8 +52,18 @@ namespace RaftQoL.Features.Hud
             var fuel = root.GetComponentInChildren<Fuel>();
             if (fuel != null && fuel.MaxFuel > 0)
             {
-                float seconds = fuel.GetBurnSecondsLeft();
-                parts.Add($"Fuel {fuel.fuelCount}/{fuel.MaxFuel}" + (seconds > 0f ? $" ({Clock(seconds)} left)" : ""));
+                // Fuel.burnTimer only ticks on the host (Fuel.UpdateFuel), so clients only see whole-plank steps.
+                string extra = "";
+                if (Raft_Network.IsHost)
+                {
+                    float seconds = fuel.GetBurnSecondsLeft();
+                    if (seconds > 0f) extra = $" ({Clock(seconds)} left)";
+                }
+                else if (fuel.IsBurning())
+                {
+                    extra = " (burning)";
+                }
+                parts.Add($"Fuel {fuel.fuelCount}/{fuel.MaxFuel}{extra}");
             }
 
             var cooking = root.GetComponentsInChildren<CookingSlot>()

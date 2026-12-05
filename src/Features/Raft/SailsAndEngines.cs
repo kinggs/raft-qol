@@ -71,7 +71,7 @@ namespace RaftQoL.Features.Raft
         {
             private static void Postfix()
             {
-                if (engineCapacity.Value == 1f) return;
+                if (!Raft_Network.IsHost || engineCapacity.Value == 1f) return;
                 RaftVelocityManager.motorStrength = Mathf.RoundToInt(RaftVelocityManager.motorStrength * engineCapacity.Value);
                 RaftVelocityManager.extraMotorStrength = Mathf.RoundToInt(RaftVelocityManager.extraMotorStrength * engineCapacity.Value);
             }
