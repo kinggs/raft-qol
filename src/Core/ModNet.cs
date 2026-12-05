@@ -22,6 +22,7 @@ namespace RaftQoL.Core
         CraftDrainReq = 20,
         CraftDrainRes = 21,
         BuildDrainReq = 22,
+        RefuelDrainReq = 23,
         RefillSlotReq = 30,
         RefillSlotRes = 31,
         WheelLockToggle = 40,

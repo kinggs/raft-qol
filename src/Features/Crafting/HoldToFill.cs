@@ -135,6 +135,7 @@ namespace RaftQoL.Features.Crafting
                 yield return AccessTools.Method(typeof(Block_CookingStand), nameof(Block_CookingStand.CheckForCollecting));
                 // The purifier collects (fills the held bottle) through its own override.
                 yield return AccessTools.Method(typeof(Block_CookingStand_Purifier), nameof(Block_CookingStand_Purifier.CheckForCollecting));
+                yield return AccessTools.Method(typeof(FuelNetwork), nameof(FuelNetwork.OnIsRayed));
                 yield return AccessTools.Method(typeof(CookingTable), nameof(CookingTable.HandlePickupFood));
             }
 
@@ -177,6 +178,12 @@ namespace RaftQoL.Features.Crafting
 
         [HarmonyPatch(typeof(Block_CookingStand), nameof(Block_CookingStand.CollectItem))]
         private static class CookingCollectEcho
+        {
+            private static void Postfix(Network_Player player) => OnLocalEcho(player);
+        }
+
+        [HarmonyPatch(typeof(FuelNetwork), nameof(FuelNetwork.AddFuel))]
+        private static class FuelNetworkEcho
         {
             private static void Postfix(Network_Player player) => OnLocalEcho(player);
         }
