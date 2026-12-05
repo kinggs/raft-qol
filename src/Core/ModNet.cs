@@ -7,7 +7,6 @@ using System.Runtime.InteropServices;
 using HarmonyLib;
 using PlayFab.Party;
 using Steamworks;
-using Unity.Collections.LowLevel.Unsafe;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -39,8 +38,10 @@ namespace RaftQoL.Core
         private const short MessageTypeId = 29401;
         private const int ProtocolVersion = 1;
         private const float HelloRetrySeconds = 2.5f;
+        private const int RecvBufferSize = 16384;
 
         private static Harmony harmony;
+        private static IntPtr recvBuffer;
         private static readonly Dictionary<ModOp, Action<Network_UserId, BinaryReader>> handlers =
             new Dictionary<ModOp, Action<Network_UserId, BinaryReader>>();
         private static readonly HashSet<ulong> knownClients = new HashSet<ulong>();
@@ -59,6 +60,7 @@ namespace RaftQoL.Core
         internal static void Install()
         {
             if (harmony != null) return;
+            recvBuffer = Marshal.AllocHGlobal(RecvBufferSize);
             harmony = new Harmony($"{Plugin.Guid}.ModNet");
             harmony.CreateClassProcessor(typeof(ReceivePatch)).Patch();
             harmony.CreateClassProcessor(typeof(RemovePlayerPatch)).Patch();
@@ -75,10 +77,17 @@ namespace RaftQoL.Core
             Game.WorldUnloaded -= OnWorldUnloaded;
             handlers.Clear();
             ResetSession();
-            if (harmony == null) return;
-            foreach (var method in harmony.GetPatchedMethods().ToList())
-                harmony.Unpatch(method, HarmonyPatchType.All, harmony.Id);
-            harmony = null;
+            if (harmony != null)
+            {
+                foreach (var method in harmony.GetPatchedMethods().ToList())
+                    harmony.Unpatch(method, HarmonyPatchType.All, harmony.Id);
+                harmony = null;
+            }
+            if (recvBuffer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(recvBuffer);
+                recvBuffer = IntPtr.Zero;
+            }
         }
 
         public static void Register(ModOp op, Action<Network_UserId, BinaryReader> handler) => handlers[op] = handler;
@@ -142,6 +151,7 @@ namespace RaftQoL.Core
             {
                 HostSupported = true;
                 Plugin.Log.LogInfo($"[ModNet] Co-op sync active with host (protocol v{version})");
+                Ui.Toast.Show("Raft QoL co-op sync active");
             }
         }
 
@@ -238,20 +248,19 @@ namespace RaftQoL.Core
         [HarmonyPatch(typeof(Raft_Network), nameof(Raft_Network.OnDataMessageReceived))]
         private static class ReceivePatch
         {
-            private static unsafe bool Prefix(PlayFabPlayer from, IntPtr ptr, uint size)
+            private static bool Prefix(PlayFabPlayer from, IntPtr ptr, uint size)
             {
-                if (ptr == IntPtr.Zero || size == 0 || from == null || !LZ4Unity.DecompressedBuffer.IsCreated) return true;
-                byte* buf = (byte*)NativeArrayUnsafeUtility.GetUnsafePtr(LZ4Unity.DecompressedBuffer);
-                int len = LZ4Unity.Decompress(ptr, (IntPtr)buf, (int)size, LZ4Unity.DecompressedBuffer.Length);
+                if (ptr == IntPtr.Zero || size == 0 || from == null || recvBuffer == IntPtr.Zero) return true;
+                int len = LZ4Unity.Decompress(ptr, recvBuffer, (int)size, RecvBufferSize);
                 if (len < 7) return true;
-                short type = (short)(buf[0] | (buf[1] << 8));
+                short type = Marshal.ReadInt16(recvBuffer, 0);
                 if (type != MessageTypeId) return true;
 
-                var op = (ModOp)buf[2];
-                int payloadLen = buf[3] | (buf[4] << 8) | (buf[5] << 16) | (buf[6] << 24);
+                var op = (ModOp)Marshal.ReadByte(recvBuffer, 2);
+                int payloadLen = Marshal.ReadInt32(recvBuffer, 3);
                 if (payloadLen < 0 || 7 + payloadLen > len) return false;
                 var payload = payloadLen > 0 ? new byte[payloadLen] : Array.Empty<byte>();
-                if (payloadLen > 0) Marshal.Copy((IntPtr)(buf + 7), payload, 0, payloadLen);
+                if (payloadLen > 0) Marshal.Copy(IntPtr.Add(recvBuffer, 7), payload, 0, payloadLen);
 
                 if (TryGetUserId(from, out var sender))
                     Dispatch(sender, op, payload);
