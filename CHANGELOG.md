@@ -4,6 +4,7 @@
 
 ### Added
 - **Inventory sort button:** the inventory gets the same sort button as chests. It stacks and orders the items in your inventory and backpack; the hotbar and equipment stay as they are. On by default (Vanilla+), mouse and keyboard only, like the chest button.
+- **Refuel from nearby chests:** refueling grills, smelters, purifiers, cooking pots and engines draws fuel from closed chests within 20 m, after your inventory. On by default (Vanilla+), host-only.
 
 ### Changed
 - **Quick deposit:** summary toast now calls out matching chests that ran out of space (e.g. `Chests full: Plank 18` or `Deposited 24 into 3 chests (full: Plank 18)`) instead of reporting `"Nothing to deposit nearby"`.
