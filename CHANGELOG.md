@@ -4,7 +4,8 @@
 
 ### Added
 - **Inventory sort button:** the inventory gets the same sort button as chests. It stacks and orders the items in your inventory and backpack; the hotbar and equipment stay as they are. On by default (Vanilla+), mouse and keyboard only, like the chest button.
-- **Refuel from nearby chests:** refueling grills, smelters, purifiers, cooking pots and engines draws fuel from closed chests within 20 m, after your inventory. On by default (Vanilla+), host-only.
+- **Refuel from nearby chests:** refueling grills, smelters, purifiers, cooking pots and engines draws fuel from closed chests within 20 m, after your inventory. On by default (Vanilla+).
+- **Opt-in co-op sync for guests (`ModNet`):** guests joining a host who also has Raft QoL can now use craft from chests, build from chests, refuel from chests, quick deposit, hand refill from chests, and the steering wheel lock key. Includes build-version exchange (with mismatch warnings), a live `STATUS` section at the top of the QoL tab showing version/build and sync state, and zero post-close settle lag for the guest who just closed a chest. The host never initiates custom packets, so vanilla PC and console peers receive zero non-vanilla traffic and stay synced via Raft's own storage and wheel messages.
 
 ### Changed
 - **Quick deposit:** summary toast now calls out matching chests that ran out of space (e.g. `Chests full: Plank 18` or `Deposited 24 into 3 chests (full: Plank 18)`) instead of reporting `"Nothing to deposit nearby"`.
