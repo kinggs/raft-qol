@@ -6,6 +6,7 @@
 - **Inventory sort button:** the inventory gets the same sort button as chests. It stacks and orders the items in your inventory and backpack; the hotbar and equipment stay as they are. On by default (Vanilla+), mouse and keyboard only, like the chest button.
 
 ### Changed
+- **Quick deposit:** summary toast now calls out matching chests that ran out of space (e.g. `Chests full: Plank 18` or `Deposited 24 into 3 chests (full: Plank 18)`) instead of reporting `"Nothing to deposit nearby"`.
 - **Hold to fill:** now works for multiplayer guests as well as hosts, gating each client repeat on the host's vanilla echo so latency does not double-spend. Also supports adding fuel to fuel networks (pipes/cooking pots).
 - **Craft from nearby chests:** sub-ingredient quick-craft buttons in the crafting menu now count and draw from nearby closed chests.
 
