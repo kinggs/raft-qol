@@ -29,7 +29,7 @@ namespace RaftQoL
                 RmlStop();
                 throw;
             }
-            Log.LogInfo($"{Name} {Version} loaded (RML)");
+            Log.LogInfo($"{Name} {DisplayVersion} loaded (RML)");
         }
 
         public static void RmlStop()

@@ -53,6 +53,34 @@
     <Error Text="BepInEx not found at $(BepInExCore). Install it per docs/modding/loader-options.md §4." />
   </Target>
 
+  <!-- Auto-stamp monotonic commit count + short SHA into AssemblyMetadata so co-op peers can verify exact build parity.
+       Ignored by RML source packaging (lives in obj/), where Plugin.Build falls back cleanly to empty. -->
+  <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <GitExe Condition="'$(GitExe)' == '' and Exists('C:\Program Files\Git\cmd\git.exe')">C:\Program Files\Git\cmd\git.exe</GitExe>
+      <GitExe Condition="'$(GitExe)' == ''">git</GitExe>
+    </PropertyGroup>
+    <Exec Condition="'$(BuildId)' == ''" Command="&quot;$(GitExe)&quot; rev-list --count HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="GitCommitCount" />
+      <Output TaskParameter="ExitCode" PropertyName="GitCountExit" />
+    </Exec>
+    <Exec Condition="'$(BuildId)' == ''" Command="&quot;$(GitExe)&quot; rev-parse --short HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="GitShortSha" />
+      <Output TaskParameter="ExitCode" PropertyName="GitShaExit" />
+    </Exec>
+    <PropertyGroup>
+      <BuildId Condition="'$(BuildId)' == '' and '$(GitCountExit)' == '0' and '$(GitShaExit)' == '0' and '$(GitCommitCount)' != '' and '$(GitShortSha)' != ''">b$(GitCommitCount).$(GitShortSha)</BuildId>
+      <BuildStampFile>$(IntermediateOutputPath)BuildStamp.g.cs</BuildStampFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(BuildStampFile)"
+                      Lines="[assembly: System.Reflection.AssemblyMetadata(&quot;RaftQoL.Build&quot;, &quot;$(BuildId)&quot;)]"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(BuildStampFile)" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="CopyToPlugins" AfterTargets="Build">
     <MakeDir Directories="$(PluginDir)" />
     <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(PluginDir)" SkipUnchangedFiles="true" />

@@ -16,7 +16,7 @@ namespace RaftQoL
             Presets.Bind(Config);
             Feature.DiscoverAll(Config);
             Runtime.Install(Config);
-            Log.LogInfo($"{Name} {Version} loaded");
+            Log.LogInfo($"{Name} {DisplayVersion} loaded");
         }
     }
 }

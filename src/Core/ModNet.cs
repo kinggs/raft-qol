@@ -44,14 +44,23 @@ namespace RaftQoL.Core
         private static IntPtr recvBuffer;
         private static readonly Dictionary<ModOp, Action<Network_UserId, BinaryReader>> handlers =
             new Dictionary<ModOp, Action<Network_UserId, BinaryReader>>();
-        private static readonly HashSet<ulong> knownClients = new HashSet<ulong>();
+        private static readonly Dictionary<ulong, string> clientVersions = new Dictionary<ulong, string>();
 
         private static int nextRequestId;
         private static int helloAttempts;
         private static float nextHelloAt;
+        private static bool helloExhausted;
+
+        // Incremented whenever co-op sync or peer version state changes so the QoL settings tab refreshes live.
+        public static int StateRevision { get; private set; }
 
         // True when this machine is a client and the host confirmed matching Raft QoL protocol support.
         public static bool HostSupported { get; private set; }
+        public static string HostVersion { get; private set; }
+        public static int HostProtocolMismatch { get; private set; }
+
+        public static bool VersionMatchesHost =>
+            HostSupported && string.Equals(HostVersion, Plugin.DisplayVersion, StringComparison.Ordinal);
 
         public static bool CanUseHostChests => Raft_Network.IsHost || HostSupported;
 
@@ -96,9 +105,19 @@ namespace RaftQoL.Core
 
         internal static void Update()
         {
-            if (!Game.InWorld || Raft_Network.IsHost || HostSupported) return;
-            if (helloAttempts > 0 && helloAttempts < 2 && Time.unscaledTime >= nextHelloAt)
-                SendHello();
+            if (!Game.InWorld || Raft_Network.IsHost || HostSupported || HostProtocolMismatch != 0) return;
+            if (helloAttempts > 0 && Time.unscaledTime >= nextHelloAt)
+            {
+                if (helloAttempts < 2)
+                {
+                    SendHello();
+                }
+                else if (!helloExhausted)
+                {
+                    helloExhausted = true;
+                    StateRevision++;
+                }
+            }
         }
 
         private static void OnWorldLoaded()
@@ -112,47 +131,118 @@ namespace RaftQoL.Core
         private static void ResetSession()
         {
             HostSupported = false;
-            knownClients.Clear();
+            HostVersion = null;
+            HostProtocolMismatch = 0;
+            clientVersions.Clear();
             helloAttempts = 0;
             nextHelloAt = 0f;
+            helloExhausted = false;
+            StateRevision++;
         }
 
         private static void SendHello()
         {
             helloAttempts++;
             nextHelloAt = Time.unscaledTime + HelloRetrySeconds;
-            SendToHost(ModOp.Hello, w => w.Write(ProtocolVersion));
+            SendToHost(ModOp.Hello, w =>
+            {
+                w.Write(ProtocolVersion);
+                w.Write(Plugin.DisplayVersion);
+            });
+            StateRevision++;
         }
 
         private static void OnHello(Network_UserId sender, BinaryReader reader)
         {
             if (!Raft_Network.IsHost) return;
             int version = reader.ReadInt32();
+            string peerVersion = reader.BaseStream.Position < reader.BaseStream.Length
+                ? reader.ReadString()
+                : $"{Plugin.Version} (older)";
             if (version != ProtocolVersion)
             {
-                Plugin.Log.LogWarning($"[ModNet] Peer {sender} has protocol v{version}, expected v{ProtocolVersion}");
+                Plugin.Log.LogWarning($"[ModNet] Peer {sender} ({peerVersion}) has protocol v{version}, expected v{ProtocolVersion}");
                 return;
             }
-            knownClients.Add((ulong)sender);
-            Plugin.Log.LogInfo($"[ModNet] Co-op peer connected: {sender} (protocol v{version})");
-            SendTo(sender, ModOp.HelloAck, w => w.Write(ProtocolVersion));
+            bool isNew = !clientVersions.ContainsKey((ulong)sender);
+            clientVersions[(ulong)sender] = peerVersion;
+            StateRevision++;
+            bool match = string.Equals(peerVersion, Plugin.DisplayVersion, StringComparison.Ordinal);
+            if (match)
+            {
+                Plugin.Log.LogInfo($"[ModNet] Co-op peer connected: {sender} ({peerVersion}, protocol v{version})");
+            }
+            else
+            {
+                Plugin.Log.LogWarning($"[ModNet] Co-op peer version mismatch: {sender} has {peerVersion}, host has {Plugin.DisplayVersion}");
+                if (isNew) Ui.Toast.Show($"Guest Raft QoL version mismatch ({peerVersion})");
+            }
+            SendTo(sender, ModOp.HelloAck, w =>
+            {
+                w.Write(ProtocolVersion);
+                w.Write(Plugin.DisplayVersion);
+            });
         }
 
         private static void OnHelloAck(Network_UserId sender, BinaryReader reader)
         {
             if (Raft_Network.IsHost) return;
             int version = reader.ReadInt32();
+            string hostVersion = reader.BaseStream.Position < reader.BaseStream.Length
+                ? reader.ReadString()
+                : $"{Plugin.Version} (older)";
             if (version != ProtocolVersion)
             {
-                Plugin.Log.LogWarning($"[ModNet] Host has protocol v{version}, expected v{ProtocolVersion}");
+                HostProtocolMismatch = version;
+                HostVersion = hostVersion;
+                StateRevision++;
+                Plugin.Log.LogWarning($"[ModNet] Host ({hostVersion}) has protocol v{version}, expected v{ProtocolVersion}");
+                Ui.Toast.Show($"Raft QoL protocol mismatch (host v{version}, you v{ProtocolVersion})");
                 return;
             }
-            if (!HostSupported)
+            bool wasSupported = HostSupported;
+            HostSupported = true;
+            HostVersion = hostVersion;
+            HostProtocolMismatch = 0;
+            StateRevision++;
+            if (!wasSupported)
             {
-                HostSupported = true;
-                Plugin.Log.LogInfo($"[ModNet] Co-op sync active with host (protocol v{version})");
-                Ui.Toast.Show("Raft QoL co-op sync active");
+                if (VersionMatchesHost)
+                {
+                    Plugin.Log.LogInfo($"[ModNet] Co-op sync active with host ({hostVersion}, protocol v{version})");
+                    Ui.Toast.Show($"Raft QoL co-op sync active ({hostVersion})");
+                }
+                else
+                {
+                    Plugin.Log.LogWarning($"[ModNet] Co-op sync active with version mismatch: host {hostVersion}, you {Plugin.DisplayVersion}");
+                    Ui.Toast.Show($"Raft QoL sync active — version mismatch (host {hostVersion})");
+                }
             }
+        }
+
+        public static string StatusSummary()
+        {
+            if (!Game.InWorld) return "Not in a world";
+            if (Raft_Network.IsHost)
+            {
+                if (clientVersions.Count == 0) return "Host — ready (no modded guests)";
+                int mismatched = clientVersions.Values.Count(v => !string.Equals(v, Plugin.DisplayVersion, StringComparison.Ordinal));
+                string guestWord = clientVersions.Count == 1 ? "guest" : "guests";
+                if (mismatched == 0) return $"Host — {clientVersions.Count} {guestWord} synced (matching)";
+                string sample = clientVersions.Values.First(v => !string.Equals(v, Plugin.DisplayVersion, StringComparison.Ordinal));
+                return $"Host — {clientVersions.Count} {guestWord} ({mismatched} mismatch: {sample})";
+            }
+            if (HostProtocolMismatch != 0)
+                return $"Guest — protocol mismatch (host v{HostProtocolMismatch}, you v{ProtocolVersion})";
+            if (HostSupported)
+            {
+                return VersionMatchesHost
+                    ? $"Guest — synced with host (matching)"
+                    : $"Guest — synced, version mismatch (host {HostVersion})";
+            }
+            return helloExhausted
+                ? "Guest — host does not have Raft QoL"
+                : "Guest — checking host...";
         }
 
         public static bool SendToHost(ModOp op, Action<BinaryWriter> write)
@@ -271,7 +361,10 @@ namespace RaftQoL.Core
         [HarmonyPatch(typeof(Raft_Network), nameof(Raft_Network.RemovePlayer))]
         private static class RemovePlayerPatch
         {
-            private static void Postfix(Network_UserId id) => knownClients.Remove((ulong)id);
+            private static void Postfix(Network_UserId id)
+            {
+                if (clientVersions.Remove((ulong)id)) StateRevision++;
+            }
         }
     }
 }
