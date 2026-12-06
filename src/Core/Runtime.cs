@@ -21,6 +21,7 @@ namespace RaftQoL.Core
         internal static void Install(ConfigFile file, bool createNow = false)
         {
             config = file;
+            ModNet.Install();
             SceneManager.sceneLoaded += OnSceneLoaded;
             if (createNow) Create();
         }
@@ -29,6 +30,7 @@ namespace RaftQoL.Core
         internal static void Uninstall()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            ModNet.Uninstall();
             if (instance != null) Destroy(instance.gameObject);
             instance = null;
         }
@@ -78,6 +80,8 @@ namespace RaftQoL.Core
                 if (inWorld) Game.RaiseWorldLoaded();
                 else Game.RaiseWorldUnloaded();
             }
+
+            ModNet.Update();
 
             foreach (var feature in Feature.All)
             {

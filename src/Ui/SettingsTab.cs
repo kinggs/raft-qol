@@ -141,6 +141,9 @@ namespace RaftQoL.Ui
 
             private void AddRows()
             {
+                AddHeader("Status");
+                AddInfo("Version", () => Plugin.DisplayVersion);
+                AddInfo("Co-op", ModNet.StatusSummary);
                 AddDropdown("Preset", Presets.Active, indent: false);
                 foreach (var module in Feature.All.GroupBy(f => f.Module))
                 {
@@ -192,6 +195,26 @@ namespace RaftQoL.Ui
                 row.transform.Find("Toggle").gameObject.SetActive(false);
                 var image = row.GetComponent<Image>();
                 image.color = new Color(image.color.r * 0.6f, image.color.g * 0.6f, image.color.b * 0.6f, image.color.a);
+            }
+
+            private void AddInfo(string label, Func<string> value)
+            {
+                var row = Row(toggleTemplate, "Info " + label, "Text", "");
+                row.transform.Find("Toggle").gameObject.SetActive(false);
+                var text = row.transform.Find("Text").GetComponent<Text>();
+                text.horizontalOverflow = HorizontalWrapMode.Overflow;
+                int lastRev = -1;
+                Action refresh = () =>
+                {
+                    lastRev = ModNet.StateRevision;
+                    SetLabel(text, Indent($"{label}: {value()}", true));
+                };
+                refresh();
+                box.Refreshes.Add(refresh);
+                box.Polls.Add(() =>
+                {
+                    if (ModNet.StateRevision != lastRev) refresh();
+                });
             }
 
             private void AddToggle(string label, ConfigEntry<bool> entry, bool indent)

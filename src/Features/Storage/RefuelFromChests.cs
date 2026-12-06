@@ -1,20 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using BepInEx.Configuration;
 using HarmonyLib;
 using RaftQoL.Core;
+using UnityEngine;
 
 namespace RaftQoL.Features.Storage
 {
     // Refueling grills, smelters, purifiers, cooking pots and tanks (engines, biofuel/fuel tanks) draws fuel from
-    // nearby closed chests after the player's inventory.
+    // nearby closed chests after the player's inventory. Works as a guest when the host also has Raft QoL.
     public sealed class RefuelFromChests : Feature
     {
         public override string Id => "RefuelFromChests";
         public override string Module => "Storage";
         public override string Name => "Refuel from nearby chests";
-        public override string Description => "Refueling grills, smelters, purifiers, cooking pots and engines uses fuel from closed chests within range, after your inventory. Works when you host (or play alone).";
+        public override string Description => "Refueling grills, smelters, purifiers, cooking pots and engines uses fuel from closed chests within range, after your inventory. Works as a guest when the host also has Raft QoL.";
         public override Authority Authority => Authority.Host;
         public override bool InVanillaPlus => true;
 
@@ -28,11 +30,14 @@ namespace RaftQoL.Features.Storage
         }
 
         private static bool Applies =>
-            Raft_Network.IsHost && Game.LocalPlayer != null &&
+            ModNet.CanUseHostChests && Game.LocalPlayer != null &&
             !GameModeValueManager.GetCurrentGameModeValue().playerSpecificVariables.unlimitedResources;
+
+        protected override void OnEnable() => ModNet.Register(ModOp.RefuelDrainReq, OnRefuelDrainRequest);
 
         protected override void OnDisable()
         {
+            ModNet.Unregister(ModOp.RefuelDrainReq);
             checking = 0;
             draining = 0;
         }
@@ -41,10 +46,34 @@ namespace RaftQoL.Features.Storage
 
         public override void OnWorldUnloaded() => NearbyChests.Forget();
 
+        private static void OnRefuelDrainRequest(Network_UserId sender, BinaryReader r)
+        {
+            if (!Raft_Network.IsHost || !Game.InWorld) return;
+            float reqRadius = Mathf.Clamp(r.ReadSingle(), 5f, 100f);
+            var costs = NearbyChests.ReadCosts(r);
+            var remote = NearbyChests.FindPlayer(sender);
+            if (remote == null) return;
+            NearbyChests.SettleFor(remote);
+            NearbyChests.DrainAt(remote.transform.position, reqRadius, costs);
+        }
+
         private static void DrainFuelFromChests(Item_Base item, int amount)
         {
             var costs = new[] { new CostMultiple(new[] { item }, amount) };
-            NearbyChests.Drain(costs, radius.Value);
+            if (Raft_Network.IsHost)
+            {
+                NearbyChests.Drain(costs, radius.Value);
+            }
+            else if (ModNet.HostSupported)
+            {
+                var toHost = NearbyChests.Copy(costs);
+                NearbyChests.DrainLocalOnly(costs, radius.Value);
+                ModNet.SendToHost(ModOp.RefuelDrainReq, w =>
+                {
+                    w.Write(radius.Value);
+                    NearbyChests.WriteCosts(w, toHost);
+                });
+            }
         }
 
         // Prompt / availability checks on grills, smelters, purifiers, cooking pots and tanks.

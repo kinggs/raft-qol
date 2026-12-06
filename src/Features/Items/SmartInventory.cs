@@ -1,14 +1,15 @@
+using System.IO;
 using BepInEx.Configuration;
 using HarmonyLib;
 using RaftQoL.Core;
 using RaftQoL.Features.Storage;
+using UnityEngine;
 
 namespace RaftQoL.Features.Items
 {
     // INV-6: picked-up materials go into the backpack before the hotbar, and the item in your hand is replaced when its
-    // stack runs out or the tool breaks: from the rest of the inventory, and (as host) from a nearby chest, which also
-    // keeps fuel coming while you refuel an engine or a grill. Player inventories are local; chest refills use the same
-    // host-side push as CraftFromChests.
+    // stack runs out or the tool breaks: from the rest of the inventory, and from a nearby chest (directly as host, or
+    // via ModNet when the host also has Raft QoL), which also keeps fuel coming while you refuel an engine or a grill.
     public sealed class SmartInventory : Feature
     {
         public override string Id => "SmartInventory";
@@ -17,6 +18,8 @@ namespace RaftQoL.Features.Items
         public override string Description => "Materials you pick up go to the backpack before the hotbar, and the item in your hand is refilled when it runs out or breaks.";
         public override bool InVanillaPlus => false;
         public override bool InRelaxed => true;
+
+        private const float RequestTimeout = 3f;
 
         private static ConfigEntry<bool> backpackFirst;
         private static ConfigEntry<bool> refill;
@@ -29,6 +32,10 @@ namespace RaftQoL.Features.Items
         private static Slot pendingSlot;
         private static Item_Base pendingItem;
 
+        private static int pendingRefillId;
+        private static int pendingRefillSlotIndex;
+        private static float pendingRefillSentAt;
+
         // Set by features that empty hotbar slots on purpose (QuickDeposit), so the slot is not refilled behind them.
         internal static int Suppressed;
 
@@ -36,13 +43,35 @@ namespace RaftQoL.Features.Items
         {
             backpackFirst = Bind("Backpack first", true, "Materials go into the backpack before empty hotbar slots. Tools, weapons, food and buildables still go to the hotbar.");
             refill = Bind("Refill hand", true, "When the item in your hand runs out or breaks, move the same item from your inventory into that slot.");
-            refillFromChests = Bind("Refill from chests", true, "If your inventory has none left, take it from a nearby chest instead. Works when you host (or play alone).");
+            refillFromChests = Bind("Refill from chests", true, "If your inventory has none left, take it from a nearby chest instead. Works as a guest when the host also has Raft QoL.");
             radius = Bind("Chest range", 20f, "Chests within this distance (metres) are used for refills.", new AcceptableValueRange<float>(5f, 100f));
         }
 
-        public override void Update() => NearbyChests.Track();
+        protected override void OnEnable()
+        {
+            ModNet.Register(ModOp.RefillSlotReq, OnRefillRequest);
+            ModNet.Register(ModOp.RefillSlotRes, OnRefillResponse);
+        }
 
-        public override void OnWorldUnloaded() => NearbyChests.Forget();
+        protected override void OnDisable()
+        {
+            ModNet.Unregister(ModOp.RefillSlotReq);
+            ModNet.Unregister(ModOp.RefillSlotRes);
+            pendingRefillId = 0;
+        }
+
+        public override void Update()
+        {
+            NearbyChests.Track();
+            if (pendingRefillId != 0 && Time.unscaledTime - pendingRefillSentAt >= RequestTimeout)
+                pendingRefillId = 0;
+        }
+
+        public override void OnWorldUnloaded()
+        {
+            pendingRefillId = 0;
+            NearbyChests.Forget();
+        }
 
         // Plain materials only; anything you would hold and use stays eligible for the hotbar.
         private static bool IsMaterial(Item_Base item)
@@ -102,18 +131,115 @@ namespace RaftQoL.Features.Items
                 return;
             }
 
-            if (!refillFromChests.Value || !Raft_Network.IsHost) return;
-            foreach (var chest in NearbyChests.Around(radius.Value))
+            if (!refillFromChests.Value || !ModNet.CanUseHostChests) return;
+            if (Raft_Network.IsHost)
             {
-                foreach (var source in chest.GetInventoryReference().allSlots)
+                foreach (var chest in NearbyChests.Around(radius.Value))
                 {
-                    if (source.IsEmpty || source.itemInstance.UniqueIndex != used.UniqueIndex) continue;
-                    Move(source, slot);
-                    NearbyChests.Push(chest);
-                    NearbyChests.InvalidateCache();
-                    inventory.hotbar.ReselectCurrentSlot();
-                    return;
+                    foreach (var source in chest.GetInventoryReference().allSlots)
+                    {
+                        if (source.IsEmpty || source.itemInstance.UniqueIndex != used.UniqueIndex) continue;
+                        Move(source, slot);
+                        NearbyChests.Push(chest);
+                        NearbyChests.InvalidateCache();
+                        inventory.hotbar.ReselectCurrentSlot();
+                        return;
+                    }
                 }
+                return;
+            }
+
+            if (pendingRefillId != 0) return;
+            int slotIndex = inventory.allSlots.IndexOf(slot);
+            if (slotIndex < 0) return;
+            int reqId = ModNet.NextRequestId();
+            pendingRefillId = reqId;
+            pendingRefillSlotIndex = slotIndex;
+            pendingRefillSentAt = Time.unscaledTime;
+            ModNet.SendToHost(ModOp.RefillSlotReq, w =>
+            {
+                w.Write(reqId);
+                w.Write(radius.Value);
+                w.Write(used.UniqueIndex);
+            });
+        }
+
+        private static void OnRefillRequest(Network_UserId sender, BinaryReader r)
+        {
+            if (!Raft_Network.IsHost || !Game.InWorld) return;
+            int reqId = r.ReadInt32();
+            float reqRadius = Mathf.Clamp(r.ReadSingle(), 5f, 100f);
+            int itemIndex = r.ReadInt32();
+
+            bool found = false;
+            int amount = 0, uses = 0;
+            string exclusive = "";
+            var remote = NearbyChests.FindPlayer(sender);
+            if (remote != null)
+            {
+                NearbyChests.SettleFor(remote);
+                foreach (var chest in NearbyChests.Around(remote.transform.position, reqRadius))
+                {
+                    foreach (var source in chest.GetInventoryReference().allSlots)
+                    {
+                        if (source.IsEmpty || source.itemInstance.UniqueIndex != itemIndex) continue;
+                        amount = source.itemInstance.Amount;
+                        uses = source.itemInstance.Uses;
+                        exclusive = source.itemInstance.exclusiveString ?? "";
+                        source.Reset();
+                        NearbyChests.Push(chest);
+                        NearbyChests.InvalidateCache();
+                        found = true;
+                        break;
+                    }
+                    if (found) break;
+                }
+            }
+
+            ModNet.SendTo(sender, ModOp.RefillSlotRes, w =>
+            {
+                w.Write(reqId);
+                w.Write(found);
+                if (!found) return;
+                w.Write(itemIndex);
+                w.Write(amount);
+                w.Write(uses);
+                w.Write(exclusive);
+            });
+        }
+
+        private static void OnRefillResponse(Network_UserId sender, BinaryReader r)
+        {
+            if (Raft_Network.IsHost || !Game.InWorld) return;
+            int reqId = r.ReadInt32();
+            bool found = r.ReadBoolean();
+            int itemIndex = 0, amount = 0, uses = 0;
+            string exclusive = "";
+            if (found)
+            {
+                itemIndex = r.ReadInt32();
+                amount = r.ReadInt32();
+                uses = r.ReadInt32();
+                exclusive = r.ReadString();
+            }
+            if (reqId != pendingRefillId) return;
+            int slotIndex = pendingRefillSlotIndex;
+            pendingRefillId = 0;
+            if (!found) return;
+
+            var item = ItemManager.GetItemByIndex(itemIndex);
+            var player = Game.LocalPlayer;
+            if (item == null || player == null) return;
+            var inventory = player.Inventory;
+            var instance = new ItemInstance(item, amount, uses, exclusive);
+            if (slotIndex >= 0 && slotIndex < inventory.allSlots.Count && inventory.allSlots[slotIndex].IsEmpty)
+            {
+                inventory.allSlots[slotIndex].SetItem(instance);
+                inventory.hotbar.ReselectCurrentSlot();
+            }
+            else
+            {
+                inventory.AddItem(instance, true);
             }
         }
 
