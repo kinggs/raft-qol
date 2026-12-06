@@ -185,6 +185,7 @@ namespace RaftQoL.Features.Storage
             var remote = NearbyChests.FindPlayer(sender);
             if (remote != null)
             {
+                NearbyChests.SettleFor(remote);
                 var remaining = new Dictionary<int, int>();
                 foreach (var pair in offered)
                     if (pair.Value > 0) remaining[pair.Key] = pair.Value;

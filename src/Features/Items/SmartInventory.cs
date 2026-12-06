@@ -177,6 +177,7 @@ namespace RaftQoL.Features.Items
             var remote = NearbyChests.FindPlayer(sender);
             if (remote != null)
             {
+                NearbyChests.SettleFor(remote);
                 foreach (var chest in NearbyChests.Around(remote.transform.position, reqRadius))
                 {
                     foreach (var source in chest.GetInventoryReference().allSlots)

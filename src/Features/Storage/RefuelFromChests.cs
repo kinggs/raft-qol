@@ -53,6 +53,7 @@ namespace RaftQoL.Features.Storage
             var costs = NearbyChests.ReadCosts(r);
             var remote = NearbyChests.FindPlayer(sender);
             if (remote == null) return;
+            NearbyChests.SettleFor(remote);
             NearbyChests.DrainAt(remote.transform.position, reqRadius, costs);
         }
 

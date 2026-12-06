@@ -17,8 +17,9 @@ namespace RaftQoL.Features.Storage
         // host applies each one (StorageManager.cs:73-84, :190). A chest changed between two of those would get the
         // client's old contents back, so a chest that closed in the last few seconds is left alone.
         private const float SettleSeconds = 3f;
-        private static readonly HashSet<Storage_Small> wasOpen = new HashSet<Storage_Small>();
+        private static readonly Dictionary<Storage_Small, Network_Player> wasOpen = new Dictionary<Storage_Small, Network_Player>();
         private static readonly Dictionary<Storage_Small, float> closedAt = new Dictionary<Storage_Small, float>();
+        private static readonly Dictionary<Storage_Small, Network_Player> closedBy = new Dictionary<Storage_Small, Network_Player>();
         private static readonly List<Storage_Small> expired = new List<Storage_Small>();
         private static int trackedFrame = -1;
 
@@ -36,22 +37,58 @@ namespace RaftQoL.Features.Storage
             {
                 if (chest == null) continue;
                 // Only a remote opener (or an unknown one: late-join Open(null)) can send duplicate Closes.
-                if (chest.IsOpen && (chest.currentPlayer == null || !chest.currentPlayer.IsLocalPlayer)) wasOpen.Add(chest);
-                else if (!chest.IsOpen && wasOpen.Remove(chest)) closedAt[chest] = now;
+                if (chest.IsOpen && (chest.currentPlayer == null || !chest.currentPlayer.IsLocalPlayer))
+                {
+                    wasOpen[chest] = chest.currentPlayer;
+                }
+                else if (!chest.IsOpen && wasOpen.TryGetValue(chest, out var opener))
+                {
+                    wasOpen.Remove(chest);
+                    closedAt[chest] = now;
+                    if (opener != null) closedBy[chest] = opener;
+                    else closedBy.Remove(chest);
+                }
             }
             if (closedAt.Count > 0)
             {
                 expired.Clear();
                 foreach (var pair in closedAt)
                     if (pair.Key == null || now - pair.Value >= SettleSeconds) expired.Add(pair.Key);
-                foreach (var chest in expired) closedAt.Remove(chest);
+                foreach (var chest in expired)
+                {
+                    closedAt.Remove(chest);
+                    closedBy.Remove(chest);
+                }
             }
+        }
+
+        // A reliable ordered ModNet request from the player who closed a chest proves all of their earlier Close
+        // packets have already arrived on the host, so those chests no longer need the 3 s settle window.
+        public static void SettleFor(Network_Player requester)
+        {
+            if (requester == null) return;
+            expired.Clear();
+            foreach (var pair in wasOpen)
+                if (pair.Key == null || (!pair.Key.IsOpen && pair.Value == requester)) expired.Add(pair.Key);
+            foreach (var chest in expired) wasOpen.Remove(chest);
+            bool cleared = expired.Count > 0;
+
+            expired.Clear();
+            foreach (var pair in closedBy)
+                if (pair.Key == null || pair.Value == requester) expired.Add(pair.Key);
+            foreach (var chest in expired)
+            {
+                closedBy.Remove(chest);
+                closedAt.Remove(chest);
+            }
+            if (cleared || expired.Count > 0) InvalidateCache();
         }
 
         public static void Forget()
         {
             wasOpen.Clear();
             closedAt.Clear();
+            closedBy.Clear();
             expired.Clear();
             pendingPushes.Clear();
             batchDepth = 0;
