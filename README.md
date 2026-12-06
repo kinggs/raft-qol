@@ -4,7 +4,7 @@
 
 A fan-made quality-of-life mod for [Raft](https://store.steampowered.com/app/648800/Raft/). It makes everyday survival less tedious and leaves the game's balance and feel alone. Every feature can be switched on or off.
 
-> **Status: 0.1.1 beta.** Tested in single-player and when hosting. Playing together with other players has not been tested yet; see [Known limitations](#known-limitations).
+> **Status: 0.1.1 beta.** Tested in single-player and in live two-player co-op (Windows host and Linux/Proton guest). Features marked "Host" still apply only when hosting; see [Known limitations](#known-limitations).
 
 ## Requirements
 - Raft 1.1 (Steam). Developed against build 22312909. A game update can break the mod until it is patched.
@@ -32,16 +32,16 @@ Use one loader at a time: RML's launcher removes BepInEx's `winhttp.dll` and `do
 
 ## Features
 
-**Vanilla+** features are on by default. **Relaxed** features change the game's balance, so they are off until you pick the Relaxed preset or switch them on yourself. "Host" means the feature works when you host the world or play alone; as a guest it does nothing (or, for hold to fill, falls back to one item per press).
+**Vanilla+** features are on by default. **Relaxed** features change the game's balance, so they are off until you pick the Relaxed preset or switch them on yourself. "Host" means the feature works when you host the world or play alone; as a guest it does nothing.
 
 | Feature | What it does | Preset | Keys | Multiplayer |
 |---|---|---|---|---|
-| Craft from nearby chests | Crafting counts and uses items in closed chests within 20 m, after your inventory | Vanilla+ | | Host |
+| Craft from nearby chests | Crafting (including sub-ingredient quick-craft) counts and uses items in closed chests within 20 m, after your inventory | Vanilla+ | | Host |
 | Build from nearby chests | Building, upgrading, repairing and reinforcing use items from nearby chests | Vanilla+ | | Host |
 | Quick deposit | Moves your items into nearby chests that already hold the same item. Tools, equipment and the hotbar stay with you | Vanilla+ | G | Host |
 | Inventory sort button | A sort button on your inventory, like the one on chests: stacks and orders the items in your inventory and backpack. The hotbar stays as it is | Vanilla+ | Click the button | Anyone |
 | Bulk craft | Shift-click Craft makes 5, Ctrl-click makes as many as you can | Vanilla+ | Shift / Ctrl + click | Anyone |
-| Hold to fill | Hold Interact on tanks, grills, smelters, purifiers and cooking pots to keep adding or collecting | Vanilla+ | Hold E | Host |
+| Hold to fill | Hold Interact on tanks, grills, smelters, purifiers and cooking pots to keep adding or collecting | Vanilla+ | Hold E | Anyone |
 | Return containers | Bowls, plates and glasses come back after eating and drinking | Vanilla+ | | Anyone |
 | Raft controls | All engines on/off, reverse all engines, raise/drop all anchors, open/close all sails | Vanilla+ | K, Shift+K, J, L | Anyone |
 | Steering wheel recenter | A released wheel turns back to straight; lock it with a key | Vanilla+ | U | Host |
@@ -57,7 +57,7 @@ Use one loader at a time: RML's launcher removes BepInEx's `winhttp.dll` and `do
 Every key can be changed in the QoL tab. Keys do nothing while a menu or the chat is open.
 
 ## Known limitations
-- **Multiplayer is untested.** The mod only sends the game's own network messages, so players without it should be able to join, but nobody has tried it yet. Features marked "Host" do nothing when you join someone else's world.
+- **Multiplayer:** Tested in two-player co-op (Windows host and Linux/Proton guest). The mod only sends the game's own network messages, so players without it can join normally. Features marked "Host" do nothing when you join someone else's world.
 - **Gamepad** controls and the Chinese, Japanese, Korean and Russian fonts in the QoL tab have not been tested.
 - Settings and labels are in English only.
 - **RML:** after replacing the `.rmod` while Raft is running, restart the game. Unloading and loading again keeps using the version the game started with.

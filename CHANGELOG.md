@@ -5,6 +5,13 @@
 ### Added
 - **Inventory sort button:** the inventory gets the same sort button as chests. It stacks and orders the items in your inventory and backpack; the hotbar and equipment stay as they are. On by default (Vanilla+), mouse and keyboard only, like the chest button.
 
+### Changed
+- **Hold to fill:** now works for multiplayer guests as well as hosts, gating each client repeat on the host's vanilla echo so latency does not double-spend. Also supports adding fuel to fuel networks (pipes/cooking pots).
+- **Craft from nearby chests:** sub-ingredient quick-craft buttons in the crafting menu now count and draw from nearby closed chests.
+
+### Fixed
+- **Multiplayer correctness and chest sync hygiene:** added a short settle window after remote chest closes so stale client close packets cannot overwrite host chest edits; batched bulk-craft chest snapshots; guarded `FullRefund` against refunding non-local players or duplicating foundation armor on block upgrades; replaced host-only burn countdowns in `LookAtInfo` with `(burning)` on clients; added a client press cooldown in `RaftControls`; gated `SailsAndEngines` motor scaling to the host; and showed a clear toast when a client presses the steering-wheel lock key.
+
 ## 0.1.1, 2026-11-03
 
 ### Added
