@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -21,6 +22,7 @@ namespace RaftQoL.Features.Storage
         public override bool InVanillaPlus => true;
 
         private const float RequestTimeout = 3f;
+        private const int MaxFullItemsListed = 3;
 
         private ConfigEntry<KeyboardShortcut> key;
         private ConfigEntry<float> radius;
@@ -91,12 +93,14 @@ namespace RaftQoL.Features.Storage
             // Everything after the hotbar (the first hotslotCount slots, as in Hotbar.ContainsSlot), plus the hotbar if
             // asked. Equipment is not in allSlots.
             var sources = inventory.allSlots.Skip(includeHotbar.Value ? 0 : inventory.hotslotCount).ToList();
+            var matched = new HashSet<int>();
             int moved = 0, chests = 0;
             foreach (var chest in NearbyChests.Around(radius.Value))
             {
                 var chestInventory = chest.GetInventoryReference();
                 var held = new HashSet<int>(chestInventory.allSlots.Where(s => !s.IsEmpty && Movable(s)).Select(s => s.itemInstance.UniqueIndex));
                 if (held.Count == 0) continue;
+                matched.UnionWith(held);
                 int before = moved;
                 foreach (var slot in sources)
                 {
@@ -111,10 +115,22 @@ namespace RaftQoL.Features.Storage
                 chests++;
                 NearbyChests.Push(chest);
             }
+            var full = new Dictionary<int, int>();
+            if (matched.Count > 0)
+            {
+                foreach (var slot in sources)
+                {
+                    if (slot.IsEmpty || !Movable(slot)) continue;
+                    int id = slot.itemInstance.UniqueIndex;
+                    if (!matched.Contains(id)) continue;
+                    full.TryGetValue(id, out int cur);
+                    full[id] = cur + slot.itemInstance.Amount;
+                }
+            }
             NearbyChests.InvalidateCache();
             if (moved > 0) inventory.hotbar.ReselectCurrentSlot();
             if (showToast.Value)
-                Toast.Show(moved > 0 ? $"Deposited {moved} items into {chests} {(chests == 1 ? "chest" : "chests")}" : "Nothing to deposit nearby");
+                Toast.Show(FormatSummary(moved, chests, full));
         }
 
         private void RequestDeposit()
@@ -164,6 +180,7 @@ namespace RaftQoL.Features.Storage
                 offered.Add(new KeyValuePair<int, int>(r.ReadInt32(), r.ReadInt32()));
 
             var accepted = new Dictionary<int, int>();
+            var full = new Dictionary<int, int>();
             int moved = 0, chests = 0;
             var remote = NearbyChests.FindPlayer(sender);
             if (remote != null)
@@ -172,11 +189,13 @@ namespace RaftQoL.Features.Storage
                 foreach (var pair in offered)
                     if (pair.Value > 0) remaining[pair.Key] = pair.Value;
 
+                var matched = new HashSet<int>();
                 foreach (var chest in NearbyChests.Around(remote.transform.position, reqRadius))
                 {
                     var chestInventory = chest.GetInventoryReference();
                     var held = new HashSet<int>(chestInventory.allSlots.Where(s => !s.IsEmpty && Movable(s)).Select(s => s.itemInstance.UniqueIndex));
                     if (held.Count == 0) continue;
+                    matched.UnionWith(held);
                     int before = moved;
                     foreach (int itemIndex in held)
                     {
@@ -205,6 +224,11 @@ namespace RaftQoL.Features.Storage
                     chests++;
                     NearbyChests.Push(chest);
                 }
+                foreach (var pair in remaining)
+                {
+                    if (pair.Value > 0 && matched.Contains(pair.Key))
+                        full[pair.Key] = pair.Value;
+                }
                 NearbyChests.InvalidateCache();
             }
 
@@ -215,6 +239,12 @@ namespace RaftQoL.Features.Storage
                 w.Write(chests);
                 w.Write(accepted.Count);
                 foreach (var pair in accepted)
+                {
+                    w.Write(pair.Key);
+                    w.Write(pair.Value);
+                }
+                w.Write(full.Count);
+                foreach (var pair in full)
                 {
                     w.Write(pair.Key);
                     w.Write(pair.Value);
@@ -232,6 +262,13 @@ namespace RaftQoL.Features.Storage
             var accepted = new Dictionary<int, int>(count);
             for (int i = 0; i < count; i++)
                 accepted[r.ReadInt32()] = r.ReadInt32();
+            var full = new Dictionary<int, int>();
+            if (r.BaseStream.Position < r.BaseStream.Length)
+            {
+                int fullCount = r.ReadInt32();
+                for (int i = 0; i < fullCount; i++)
+                    full[r.ReadInt32()] = r.ReadInt32();
+            }
 
             if (reqId != pendingRequestId) return;
             pendingRequestId = 0;
@@ -258,7 +295,45 @@ namespace RaftQoL.Features.Storage
             }
 
             if (showToast.Value)
-                Toast.Show(moved > 0 ? $"Deposited {moved} items into {chests} {(chests == 1 ? "chest" : "chests")}" : "Nothing to deposit nearby");
+                Toast.Show(FormatSummary(moved, chests, full));
+        }
+
+        private static string FormatSummary(int moved, int chests, Dictionary<int, int> full)
+        {
+            string fullList = FormatFullList(full);
+            if (moved > 0)
+            {
+                string chestWord = chests == 1 ? "chest" : "chests";
+                if (string.IsNullOrEmpty(fullList))
+                    return $"Deposited {moved} items into {chests} {chestWord}";
+                return $"Deposited {moved} into {chests} {chestWord} (full: {fullList})";
+            }
+            if (!string.IsNullOrEmpty(fullList))
+                return $"Chests full: {fullList}";
+            return "Nothing to deposit nearby";
+        }
+
+        private static string FormatFullList(Dictionary<int, int> full)
+        {
+            if (full == null || full.Count == 0) return "";
+            var named = full
+                .Where(p => p.Value > 0)
+                .Select(p =>
+                {
+                    var item = ItemManager.GetItemByIndex(p.Key);
+                    string name = item != null && !string.IsNullOrEmpty(item.settings_Inventory.DisplayName)
+                        ? item.settings_Inventory.DisplayName
+                        : (item != null ? item.UniqueName : $"#{p.Key}");
+                    return new KeyValuePair<string, int>(name, p.Value);
+                })
+                .OrderByDescending(p => p.Value)
+                .ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (named.Count == 0) return "";
+            var shown = named.Take(MaxFullItemsListed).Select(p => $"{p.Key} {p.Value}").ToList();
+            int extra = named.Count - shown.Count;
+            if (extra > 0) shown.Add($"+{extra} more");
+            return string.Join(", ", shown);
         }
 
         // Plain stackable resources only: never tools, weapons, equipment or anything with durability.
